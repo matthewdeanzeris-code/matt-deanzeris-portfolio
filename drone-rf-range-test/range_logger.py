@@ -31,20 +31,50 @@ HEADER = ["run", "sample", "millis", "distance_m", "note", "detected", "rssi_dbm
           "channel", "bssid", "ssid", "scan_ms", "channel_locked", "networks_seen"]
 
 
-def open_port(port, baud):
+def open_port(port, baud, quiet=False):
     try:
         import serial
     except ImportError:
         sys.exit("pyserial missing: pip install pyserial")
-    ser = serial.Serial(port, baud, timeout=0.2)
-    time.sleep(0.5)
+    ser = serial.Serial()
+    ser.port, ser.baudrate, ser.timeout = port, baud, 0.2
+    ser.dtr = False   # don't let opening the port reset the ESP32-S3
+    ser.rts = False
+    try:
+        ser.open()
+    except serial.SerialException as e:
+        if quiet:
+            raise
+        if "Access is denied" in str(e) or "PermissionError" in str(e):
+            sys.exit(f"{port} is in use by another program (Arduino Serial Monitor / upload / another logger). Close it and retry.")
+        sys.exit(f"Could not open {port}: {e}")
+    time.sleep(0.3)
     return ser
 
 
 def live_capture(port, baud, csv_path):
-    ser = open_port(port, baud)
+    import serial
+    conn = {"ser": open_port(port, baud)}
+    lock = threading.Lock()
     rows = []
     stop = threading.Event()
+
+    def reconnect():
+        """Board reset / replugged: native USB drops out. Wait for it to come back."""
+        try:
+            conn["ser"].close()
+        except Exception:
+            pass
+        print("\n  [board disconnected -- waiting for it to come back...]")
+        while not stop.is_set():
+            time.sleep(0.5)
+            try:
+                with lock:
+                    conn["ser"] = open_port(port, baud, quiet=True)
+                print("  [reconnected]")
+                return
+            except serial.SerialException:
+                continue
 
     with open(csv_path, "w", newline="") as f:
         w = csv.writer(f)
@@ -52,7 +82,11 @@ def live_capture(port, baud, csv_path):
 
         def reader():
             while not stop.is_set():
-                line = ser.readline().decode(errors="replace").strip()
+                try:
+                    line = conn["ser"].readline().decode(errors="replace").strip()
+                except (serial.SerialException, OSError):
+                    reconnect()
+                    continue
                 if not line:
                     continue
                 if line.startswith("DATA,"):
@@ -72,18 +106,30 @@ def live_capture(port, baud, csv_path):
         t = threading.Thread(target=reader, daemon=True)
         t.start()
 
-        print("Connected. Type sketch commands (d 10, s, lock, ...). 'q' = quit and build Excel.\n")
+        print("Connected. Type sketch commands (d 10, s, lock, ...). 'q' = quit and build Excel.")
+        print("Asking the board for its status...\n")
+        try:
+            conn["ser"].write(b"?\n")
+        except Exception:
+            pass
         try:
             while True:
                 cmd = input().strip()
                 if cmd.lower() in ("q", "quit", "exit"):
                     break
-                ser.write((cmd + "\n").encode())
+                try:
+                    with lock:
+                        conn["ser"].write((cmd + "\n").encode())
+                except (serial.SerialException, OSError):
+                    print("  [not connected right now -- retype the command once it says reconnected]")
         except (KeyboardInterrupt, EOFError):
             pass
         stop.set()
         t.join(timeout=1)
-    ser.close()
+    try:
+        conn["ser"].close()
+    except Exception:
+        pass
     print(f"\nSaved {len(rows)} rows -> {csv_path}")
 
 
