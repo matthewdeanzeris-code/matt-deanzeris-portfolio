@@ -31,6 +31,21 @@ HEADER = ["run", "sample", "millis", "distance_m", "note", "detected", "rssi_dbm
           "channel", "bssid", "ssid", "scan_ms", "channel_locked", "networks_seen"]
 
 
+def disable_quickedit():
+    """Windows: clicking in the console (QuickEdit) freezes all output -- and our reader thread with it."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)  # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(mode)):
+            k.SetConsoleMode(h, (mode.value & ~0x0040) | 0x0080)  # clear QUICK_EDIT, set EXTENDED_FLAGS
+    except Exception:
+        pass
+
+
 def open_port(port, baud, quiet=False):
     try:
         import serial
@@ -281,6 +296,8 @@ def main():
                    help="output name without extension")
     p.add_argument("--dump", action="store_true", help="download the on-board flash log instead of live capture")
     p.add_argument("--from-csv", help="skip serial; build Excel from this CSV")
+    p.add_argument("--min-run", type=int, default=0,
+                   help="only keep runs >= this number (e.g. to separate tests in a --dump)")
     a = p.parse_args()
 
     csv_path, xlsx_path = a.out + ".csv", a.out + ".xlsx"
@@ -292,9 +309,17 @@ def main():
     elif a.dump:
         dump_flash(a.port, a.baud, csv_path)
     else:
+        disable_quickedit()
         live_capture(a.port, a.baud, csv_path)
 
     rows = load_csv(csv_path)
+    if a.min_run:
+        rows = [r for r in rows if int(r["run"]) >= a.min_run]
+        if not a.from_csv:
+            with open(csv_path, "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=HEADER)
+                w.writeheader()
+                w.writerows(rows)
     if not rows:
         sys.exit("No data rows -- nothing to put in Excel.")
     build_xlsx(rows, xlsx_path)
