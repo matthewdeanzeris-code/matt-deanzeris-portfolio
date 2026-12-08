@@ -93,11 +93,10 @@ It should print the help line (`# d <m> | n <count> | s ...`) within a few secon
 |---|---|---|
 | 1 | `clear` | Wipes the board's memory. **Only after the previous test is saved.** |
 | 2 | `note air_6m` | Labels every row from now on |
-| 3 | `n 30` | 30 scans per distance |
-| 4 | `d 5` then `s` | Run at 5 m. Wait for OLED to show 30/30 |
-| 5 | `lock` | Scan only the drone's channel - ~0.2 s/scan instead of 2.3 s |
-| 6 | `d 10` then `s` | Wait for 30/30 |
-| 7 | repeat | 20, 50, 100, 150, 200, 300, 400, 500 m ... until Hits < ~15/30 |
+| 3 | `d 5` then `s` | Run at 5 m (20 scans). Unlocked scans take ~2.3 s each, so this first one takes ~45 s. Wait for OLED 20/20 |
+| 4 | `lock` | Scan only the drone's channel - now scans run every 0.5 s (20 scans = 10 s) |
+| 5 | `d 10` then `s` | Wait for 20/20 |
+| 6 | repeat | 20, 50, 100, 150, 200, 300, 400, 500 m ... until Hits < ~10/20 |
 
 Watch the **OLED**, not the laptop window - the USB output can freeze mid-test;
 the board keeps scanning and saving regardless.
@@ -122,7 +121,8 @@ strong, the drone may have changed channel: `unlock`, redo that distance.
 | Command | Meaning |
 |---|---|
 | `d <m>` | set distance (m) |
-| `n <count>` | scans per distance |
+| `n <count>` | scans per distance (default 20) |
+| `i <ms>` | time between scans (default 500 ms; needs `lock` to keep up) |
 | `s` / `x` | start / stop a run |
 | `note <text>` | label rows (no spaces/commas: `air_6m`, `behind_wall`) |
 | `lock` / `unlock` | scan drone's channel only / all channels |

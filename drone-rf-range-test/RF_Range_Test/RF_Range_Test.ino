@@ -10,7 +10,8 @@
 //
 // Serial commands (115200 baud, newline line ending):
 //   d <m>      set distance in meters        e.g.  d 25
-//   n <count>  scans per distance point      e.g.  n 30
+//   n <count>  scans per distance point      e.g.  n 20  (default 20)
+//   i <ms>     time between scan starts      e.g.  i 500 (default 500 ms)
 //   s          start a run at the current distance
 //   x          stop the current run
 //   note <txt> tag following rows            e.g.  note los_open_field
@@ -45,6 +46,7 @@ const int   NEAR_RSSI       = -50;          // same "close" cutoff as the main s
 // ---- Test settings ----
 const int   DEFAULT_SAMPLES   = 20;    // scans per distance point
 const int   MS_PER_CHANNEL    = 120;   // same dwell as the main sketch
+const int   DEFAULT_INTERVAL_MS = 500; // one scan every 0.5 s (needs "lock": an all-channel scan takes ~2.3 s)
 const float PRESET_DIST_M[]   = {1, 5, 10, 20, 30, 50, 75, 100, 150, 200, 300};
 const int   NUM_PRESETS       = sizeof(PRESET_DIST_M) / sizeof(PRESET_DIST_M[0]);
 const char* LOG_PATH          = "/rangelog.csv";
@@ -58,6 +60,8 @@ int   presetIdx    = -1;
 int   runNumber    = 0;
 int   sampleNum    = 0;
 bool  running      = false;
+int   scanIntervalMs = DEFAULT_INTERVAL_MS;
+unsigned long lastScanStart = 0;
 bool  lockChannel  = false;
 int   lockedChan   = 0;
 String note        = "";
@@ -115,6 +119,12 @@ void doScan() {
 
   if (found) lockedChan = bestChan;   // remembered for 'lock'
 
+  if (sampleNum == 0 && (int)scanMs > scanIntervalMs) {
+    Serial.print("# note: scan took "); Serial.print(scanMs);
+    Serial.print(" ms, longer than the "); Serial.print(scanIntervalMs);
+    Serial.println(" ms interval -- type 'lock' to hit the interval");
+  }
+
   sampleNum++;
   if (found) hits++;
   lastDetected = found;
@@ -151,6 +161,7 @@ void doScan() {
 void startRun() {
   runNumber++;
   sampleNum = 0;
+  lastScanStart = millis() - scanIntervalMs;   // first scan fires immediately
   hits = 0;
   running = true;
   Serial.print("# run "); Serial.print(runNumber);
@@ -212,11 +223,12 @@ void dumpLog() {
 }
 
 void printHelp() {
-  Serial.println("# d <m> | n <count> | s | x | note <txt> | lock | unlock | dump | clear | ?");
+  Serial.println("# d <m> | n <count> | i <ms> | s | x | note <txt> | lock | unlock | dump | clear | ?");
   Serial.print("# distance="); Serial.print(distanceM, 1);
   Serial.print(" samples="); Serial.print(samplesPerPt);
   Serial.print(" lock="); Serial.print(lockChannel ? "on" : "off");
   Serial.print(" ch="); Serial.print(lockedChan);
+  Serial.print(" interval_ms="); Serial.print(scanIntervalMs);
   Serial.print(" note="); Serial.println(note);
 }
 
@@ -229,6 +241,9 @@ void handleSerial() {
   if (cmd.startsWith("d ")) {
     distanceM = cmd.substring(2).toFloat();
     Serial.print("# distance = "); Serial.println(distanceM, 1);
+  } else if (cmd.startsWith("i ")) {
+    scanIntervalMs = max(0, (int)cmd.substring(2).toInt());
+    Serial.print("# interval = "); Serial.print(scanIntervalMs); Serial.println(" ms");
   } else if (cmd.startsWith("n ")) {
     samplesPerPt = max(1, (int)cmd.substring(2).toInt());
     Serial.print("# samples = "); Serial.println(samplesPerPt);
@@ -315,7 +330,12 @@ void setup() {
 void loop() {
   handleSerial();
   handleButton();
-  if (running) doScan();   // blocks for the scan (~1.6 s all channels, ~0.12 s locked)
+  // One scan every scanIntervalMs (start to start). A scan blocks ~2.3 s on all
+  // channels or ~0.15-0.2 s when locked, so 0.5 s spacing needs "lock".
+  if (running && millis() - lastScanStart >= (unsigned long)scanIntervalMs) {
+    lastScanStart = millis();
+    doScan();
+  }
   updateDisplay();
-  delay(running ? 0 : 20);
+  delay(5);
 }
